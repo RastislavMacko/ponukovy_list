@@ -1,0 +1,222 @@
+"""Generátor cenovej ponuky do PDF z dát v priečinku inputs/."""
+
+import csv
+import json
+import re
+import unicodedata
+from datetime import date, timedelta
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+from reportlab.lib import colors
+from reportlab.lib.enums import TA_RIGHT
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
+from reportlab.lib.units import mm
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
+from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+# Cesty k vstupom a výstupu (relatívne k umiestneniu skriptu)
+ZAKLAD = Path(__file__).resolve().parent
+INPUTS = ZAKLAD / "inputs"
+OUTPUTS = ZAKLAD / "outputs"
+
+# Ukážkový zákazník – v ďalšej iterácii ho nahradí input()
+ZAKAZNIK = {
+    "nazov": "Testovací zákazník",
+    "oslovenie": "Vážený zákazník",
+    "zlava_percent": 10,
+}
+
+# Farby dokumentu
+FARBA_HLAVICKY = colors.HexColor("#1F6F43")
+FARBA_RIADKU = colors.HexColor("#EEF5F0")
+FARBA_CIARY = colors.HexColor("#B9D3C2")
+
+# Kandidáti na súbory fontu Arial (Windows), záložne Liberation/Noto Sans (Linux)
+FONTY = {
+    "Arial": ["C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/TTF/LiberationSans-Regular.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf"],
+    "Arial-Bold": ["C:/Windows/Fonts/arialbd.ttf", "/usr/share/fonts/TTF/LiberationSans-Bold.ttf", "/usr/share/fonts/noto/NotoSans-Bold.ttf"],
+    "Arial-Italic": ["C:/Windows/Fonts/ariali.ttf", "/usr/share/fonts/TTF/LiberationSans-Italic.ttf", "/usr/share/fonts/noto/NotoSans-Italic.ttf"],
+    "Arial-BoldItalic": ["C:/Windows/Fonts/arialbi.ttf", "/usr/share/fonts/TTF/LiberationSans-BoldItalic.ttf", "/usr/share/fonts/noto/NotoSans-BoldItalic.ttf"],
+}
+
+
+def registruj_fonty() -> None:
+    """Zaregistruje celú rodinu fontov Arial, aby fungovala diakritika aj znak €."""
+    for nazov, kandidati in FONTY.items():
+        cesta = next((c for c in kandidati if Path(c).exists()), None)
+        if cesta is None:
+            raise FileNotFoundError(f"Nenašiel sa súbor fontu pre {nazov}")
+        pdfmetrics.registerFont(TTFont(nazov, cesta))
+    pdfmetrics.registerFontFamily(
+        "Arial", normal="Arial", bold="Arial-Bold", italic="Arial-Italic", boldItalic="Arial-BoldItalic"
+    )
+
+
+def nacitaj_firmu_cennik(cesta_firma: Path, cesta_cennik: Path) -> tuple[dict, list[dict]]:
+    """Načíta údaje o firme z JSON a položky cenníka z CSV."""
+    with open(cesta_firma, encoding="utf-8") as subor:
+        firma = json.load(subor)
+
+    with open(cesta_cennik, encoding="utf-8", newline="") as subor:
+        polozky = [
+            {kluc: hodnota.strip() for kluc, hodnota in riadok.items() if kluc is not None}
+            for riadok in csv.DictReader(subor, skipinitialspace=True)
+        ]
+    for polozka in polozky:
+        polozka["cena_bez_dph"] = float(polozka["cena_bez_dph"])
+
+    return firma, polozky
+
+
+def vytvor_cestu_pdf(meno_zakaznika: str) -> Path:
+    """Vytvorí cestu k PDF s poradovým číslom a menom zákazníka v outputs/."""
+    OUTPUTS.mkdir(parents=True, exist_ok=True)
+    existujuce = sorted(OUTPUTS.glob("*.pdf"))
+    poradie = len(existujuce) + 1
+    bez_diakritiky = unicodedata.normalize("NFKD", meno_zakaznika).encode("ascii", "ignore").decode("ascii")
+    slug = re.sub(r"[^a-z0-9]+", "_", bez_diakritiky.lower()).strip("_") or "zakaznik"
+    return OUTPUTS / f"{poradie:03d}_ponuka_{slug}.pdf"
+
+
+def formatuj_cenu(suma: float) -> str:
+    """Naformátuje sumu po slovensky, napr. 1 234,50 €."""
+    text = f"{suma:,.2f}".replace(",", " ").replace(".", ",")
+    return f"{text}\u00a0€"
+
+
+def vytvor_styly() -> dict[str, ParagraphStyle]:
+    """Pripraví štýly odsekov s fontom Arial."""
+    zaklad = getSampleStyleSheet()
+    return {
+        "normal": ParagraphStyle("normal", parent=zaklad["Normal"], fontName="Arial", fontSize=10, leading=13),
+        "maly": ParagraphStyle("maly", parent=zaklad["Normal"], fontName="Arial", fontSize=8.5, leading=11),
+        "firma": ParagraphStyle("firma", parent=zaklad["Normal"], fontName="Arial", fontSize=9, leading=12, alignment=TA_RIGHT),
+        "nadpis": ParagraphStyle("nadpis", parent=zaklad["Title"], fontName="Arial-Bold", fontSize=20, leading=24, alignment=0, textColor=FARBA_HLAVICKY),
+        "hlavicka": ParagraphStyle("hlavicka", parent=zaklad["Normal"], fontName="Arial-Bold", fontSize=9, leading=11, textColor=colors.white),
+        "hlavicka_vpravo": ParagraphStyle("hlavicka_vpravo", parent=zaklad["Normal"], fontName="Arial-Bold", fontSize=9, leading=11, textColor=colors.white, alignment=TA_RIGHT),
+        "vpravo": ParagraphStyle("vpravo", parent=zaklad["Normal"], fontName="Arial", fontSize=9, leading=11, alignment=TA_RIGHT),
+    }
+
+
+def vytvor_hlavicku(firma: dict, styly: dict[str, ParagraphStyle]) -> Table:
+    """Vytvorí neviditeľnú 2-stĺpcovú tabuľku: logo vľavo, údaje firmy vpravo."""
+    cesta_loga = INPUTS / "logo.png"
+    sirka, vyska = ImageReader(str(cesta_loga)).getSize()
+    logo_sirka = 35
+    logo = Image(str(cesta_loga), width=logo_sirka, height=logo_sirka * vyska / sirka)
+    udaje = Paragraph(
+        f"<b>{escape(firma['nazov'])}</b><br/>{escape(firma['adresa'])}<br/>IČO: {escape(firma['ico'])}<br/>{escape(firma['kontakt'])}",
+        styly["firma"],
+    )
+    hlavicka = Table([[logo, udaje]], colWidths=[60 * mm, 114 * mm])
+    hlavicka.setStyle(TableStyle([
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING", (0, 0), (0, 0), 0),
+        ("RIGHTPADDING", (-1, 0), (-1, 0), 0),
+    ]))
+    return hlavicka
+
+
+def vytvor_tabulku(polozky: list[dict], styly: dict[str, ParagraphStyle]) -> Table:
+    """Vytvorí tabuľku položiek so zalamovaním popisov a cenami zarovnanými doprava."""
+    data = [[
+        Paragraph("Položka", styly["hlavicka"]),
+        Paragraph("Popis", styly["hlavicka"]),
+        Paragraph("MJ", styly["hlavicka"]),
+        Paragraph("Cena bez DPH", styly["hlavicka_vpravo"]),
+    ]]
+    for polozka in polozky:
+        data.append([
+            Paragraph(f"<b>{escape(polozka['nazov'])}</b><br/><font size=7.5>{escape(polozka['kategoria'])}</font>", styly["maly"]),
+            Paragraph(escape(polozka["popis"]), styly["maly"]),
+            Paragraph(escape(polozka["jednotka"]), styly["maly"]),
+            Paragraph(formatuj_cenu(polozka["cena_bez_dph"]), styly["vpravo"]),
+        ])
+
+    tabulka = Table(data, colWidths=[40 * mm, 92 * mm, 14 * mm, 28 * mm], repeatRows=1)
+    styl = [
+        ("BACKGROUND", (0, 0), (-1, 0), FARBA_HLAVICKY),
+        ("VALIGN", (0, 0), (-1, -1), "TOP"),
+        ("LINEBELOW", (0, 0), (-1, -1), 0.4, FARBA_CIARY),
+        ("TOPPADDING", (0, 0), (-1, -1), 5),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+    ]
+    # Jemné striedanie farby riadkov
+    for riadok in range(2, len(data), 2):
+        styl.append(("BACKGROUND", (0, riadok), (-1, riadok), FARBA_RIADKU))
+    tabulka.setStyle(TableStyle(styl))
+    return tabulka
+
+
+def vytvor_suhrn(polozky: list[dict], firma: dict, zlava_percent: float, styly: dict[str, ParagraphStyle]) -> Table:
+    """Vypočíta a vytvorí súhrn: medzisúčet, zľava, po zľave, DPH a celková suma."""
+    medzisucet = sum(p["cena_bez_dph"] for p in polozky)
+    zlava = round(medzisucet * zlava_percent / 100, 2)
+    po_zlave = medzisucet - zlava
+    dph = round(po_zlave * firma["sadzba_dph"] / 100, 2)
+    celkom = po_zlave + dph
+
+    riadky = [
+        ("Medzisúčet bez DPH", formatuj_cenu(medzisucet)),
+        (f"Zľava {zlava_percent:g} %", "−" + formatuj_cenu(zlava)),
+        ("Po zľave", formatuj_cenu(po_zlave)),
+        (f"DPH {firma['sadzba_dph']} %", formatuj_cenu(dph)),
+        ("<b>CELKOM S DPH</b>", f"<b>{formatuj_cenu(celkom)}</b>"),
+    ]
+    data = [[Paragraph(nazov, styly["vpravo"]), Paragraph(suma, styly["vpravo"])] for nazov, suma in riadky]
+    suhrn = Table(data, colWidths=[50 * mm, 28 * mm], hAlign="RIGHT")
+    suhrn.setStyle(TableStyle([
+        ("LINEABOVE", (0, -1), (-1, -1), 1, FARBA_HLAVICKY),
+        ("BACKGROUND", (0, -1), (-1, -1), FARBA_RIADKU),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ]))
+    return suhrn
+
+
+def vygeneruj_pdf(firma: dict, polozky: list[dict], zakaznik: dict, cesta: Path) -> None:
+    """Poskladá story z jednotlivých častí a uloží PDF."""
+    styly = vytvor_styly()
+    dnes = date.today()
+    platnost = dnes + timedelta(days=firma["platnost_dni"])
+
+    story = [
+        vytvor_hlavicku(firma, styly),
+        Spacer(1, 10 * mm),
+        Paragraph("Cenová ponuka", styly["nadpis"]),
+        Paragraph(
+            f"Dátum: {dnes:%d. %m. %Y} &nbsp;&nbsp;|&nbsp;&nbsp; Platnosť do: {platnost:%d. %m. %Y} ({firma['platnost_dni']} dní)",
+            styly["normal"],
+        ),
+        Spacer(1, 4 * mm),
+        Paragraph(f"Zákazník: <b>{escape(zakaznik['nazov'])}</b>", styly["normal"]),
+        Spacer(1, 4 * mm),
+        Paragraph(f"{escape(zakaznik['oslovenie'])},", styly["normal"]),
+        Paragraph(escape(firma["uvodna_veta"]), styly["normal"]),
+        Spacer(1, 6 * mm),
+        vytvor_tabulku(polozky, styly),
+        Spacer(1, 4 * mm),
+        vytvor_suhrn(polozky, firma, zakaznik["zlava_percent"], styly),
+        Spacer(1, 10 * mm),
+        Paragraph(f"<i>{escape(firma['zaverecna_poznamka'])}</i>", styly["maly"]),
+    ]
+
+    cesta.parent.mkdir(parents=True, exist_ok=True)
+    doc = SimpleDocTemplate(
+        str(cesta), pagesize=A4,
+        leftMargin=18 * mm, rightMargin=18 * mm, topMargin=15 * mm, bottomMargin=15 * mm,
+        title="Cenová ponuka", author=firma["nazov"],
+    )
+    doc.build(story)
+
+
+if __name__ == "__main__":
+    registruj_fonty()
+    firma, polozky = nacitaj_firmu_cennik(INPUTS / "firma.json", INPUTS / "cennik.csv")
+    subor_pdf = vytvor_cestu_pdf(ZAKAZNIK["nazov"])
+    vygeneruj_pdf(firma, polozky, ZAKAZNIK, subor_pdf)
+    print(f"PDF uložené: {subor_pdf}")
