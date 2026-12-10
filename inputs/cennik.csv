@@ -1,4 +1,13 @@
 kategoria,nazov,popis,jednotka,cena_bez_dph
 Web,Jednostránkový web,Návrh a nakódovanie modernej prezentačnej stránky vrátane responzívneho zobrazenia pre mobily.,ks,420.00
+Web,Viacstránkový web,"Kompletná firemná webstránka s podstránkami, kontaktným formulárom a responzívnym dizajnom.",ks,890.00
+Web,E-shop na mieru,"Internetový obchod s katalógom produktov, košíkom, platobnou bránou a administráciou objednávok.",ks,1450.00
+Web,Mesačná správa webu,"Pravidelné aktualizácie systému, zálohovanie, monitoring dostupnosti a drobné úpravy obsahu.",mesiac,65.00
+Web,SEO audit,"Detailná analýza technického stavu webu, rýchlosti načítania, kľúčových slov a odporúčania na zlepšenie.",ks,150.00
+Dizajn,Grafický manuál mini,"Základné pravidlá používania loga, firemných farieb a typografie pre jednotnú komunikáciu.",ks,180.00
+Dizajn,Návrh loga,Originálny návrh loga vrátane farebných variantov a dodania vo vektorových aj rastrových formátoch.,ks,240.00
+Dizajn,Vizitky,Grafický návrh obojstrannej vizitky a príprava tlačových podkladov podľa vašej identity.,ks,60.00
+Automatizácia,Python skript na mieru,"Vývoj automatizačného skriptu na spracovanie dát, reportov alebo integráciu nástrojov podľa požiadaviek.",ks,260.00
+IT servis,Inštalácia PC,"Kompletná inštalácia operačného systému, ovládačov, základného softvéru a úvodné nastavenie.",ks,55.00
+IT servis,Zálohovanie dát,Nastavenie spoľahlivého zálohovania dôležitých súborov na externé úložisko alebo do cloudu.,ks,70.00
 Školenie,Individuálna konzultácia,Praktické zaškolenie k správe webu alebo práci s AI nástrojmi (online aj osobne).,hod,45.00
-Web, Zložitejší web, "Návrh a nakódovanie modernej stránky vrátane responzívneho zobrazenia, databázy",ks,920.00

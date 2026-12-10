@@ -23,13 +23,6 @@ ZAKLAD = Path(__file__).resolve().parent
 INPUTS = ZAKLAD / "inputs"
 OUTPUTS = ZAKLAD / "outputs"
 
-# Ukážkový zákazník – v ďalšej iterácii ho nahradí input()
-ZAKAZNIK = {
-    "nazov": "Testovací zákazník",
-    "oslovenie": "Vážený zákazník",
-    "zlava_percent": 10,
-}
-
 # Farby dokumentu
 FARBA_HLAVICKY = colors.HexColor("#1F6F43")
 FARBA_RIADKU = colors.HexColor("#EEF5F0")
@@ -160,13 +153,16 @@ def vytvor_suhrn(polozky: list[dict], firma: dict, zlava_percent: float, styly: 
     dph = round(po_zlave * firma["sadzba_dph"] / 100, 2)
     celkom = po_zlave + dph
 
-    riadky = [
-        ("Medzisúčet bez DPH", formatuj_cenu(medzisucet)),
-        (f"Zľava {zlava_percent:g} %", "−" + formatuj_cenu(zlava)),
-        ("Po zľave", formatuj_cenu(po_zlave)),
+    riadky = [("Medzisúčet bez DPH", formatuj_cenu(medzisucet))]
+    if zlava_percent > 0:
+        riadky.extend([
+            (f"Zľava {zlava_percent:g} %", "−" + formatuj_cenu(zlava)),
+            ("Po zľave", formatuj_cenu(po_zlave)),
+        ])
+    riadky.extend([
         (f"DPH {firma['sadzba_dph']} %", formatuj_cenu(dph)),
         ("<b>CELKOM S DPH</b>", f"<b>{formatuj_cenu(celkom)}</b>"),
-    ]
+    ])
     data = [[Paragraph(nazov, styly["vpravo"]), Paragraph(suma, styly["vpravo"])] for nazov, suma in riadky]
     suhrn = Table(data, colWidths=[50 * mm, 28 * mm], hAlign="RIGHT")
     suhrn.setStyle(TableStyle([
@@ -214,9 +210,76 @@ def vygeneruj_pdf(firma: dict, polozky: list[dict], zakaznik: dict, cesta: Path)
     doc.build(story)
 
 
+def vypis_cennik(polozky: list[dict]) -> None:
+    """Vypíše očíslovaný zoznam všetkých položiek z cenníka."""
+    print("\nDostupné položky cenníka:")
+    for index, polozka in enumerate(polozky, start=1):
+        cena = formatuj_cenu(polozka["cena_bez_dph"])
+        print(f"  {index:2d}. {polozka['nazov']} ({polozka['kategoria']}) – {cena} / {polozka['jednotka']}")
+    print()
+
+
+def vyber_polozky(polozky: list[dict]) -> list[dict]:
+    """Nechá používateľa vybrať položky podľa čísel oddelených čiarkou."""
+    pocet = len(polozky)
+    while True:
+        vstup = input("Zadaj čísla položiek oddelené čiarkou (napr. 1,3,5): ").strip()
+        if not vstup:
+            print("Zadaj aspoň jedno číslo položky.")
+            continue
+        casti = [c.strip() for c in vstup.split(",") if c.strip()]
+        try:
+            cisla = [int(c) for c in casti]
+        except ValueError:
+            print("Neplatný vstup – zadaj celé čísla oddelené čiarkou.")
+            continue
+        if not cisla or any(c < 1 or c > pocet for c in cisla):
+            print(f"Čísla musia byť v rozsahu 1 až {pocet}.")
+            continue
+        # Zachová poradie výberu a odstráni prípadné duplicity
+        jedinecne = list(dict.fromkeys(cisla))
+        return [polozky[c - 1] for c in jedinecne]
+
+
+def nacitaj_vstupy_pouzivatela(polozky: list[dict]) -> tuple[list[dict], dict]:
+    """Interaktívne načíta vybrané položky, zľavu a údaje zákazníka."""
+    vypis_cennik(polozky)
+    vybrane = vyber_polozky(polozky)
+
+    while True:
+        zlava_text = input("Výška zľavy v % (Enter = 0): ").strip().replace(",", ".")
+        if not zlava_text:
+            zlava = 0.0
+            break
+        try:
+            zlava = float(zlava_text)
+        except ValueError:
+            print("Neplatná hodnota zľavy – zadaj číslo od 0 do 100.")
+            continue
+        if 0 <= zlava <= 100:
+            break
+        print("Zľava musí byť v rozsahu 0 až 100 %.")
+
+    while True:
+        nazov = input("Názov / firma zákazníka: ").strip()
+        if nazov:
+            break
+        print("Názov zákazníka nemôže byť prázdny.")
+
+    oslovenie = input("Oslovenie zákazníka (Enter = Vážený zákazník): ").strip() or "Vážený zákazník"
+
+    zakaznik = {
+        "nazov": nazov,
+        "oslovenie": oslovenie,
+        "zlava_percent": zlava,
+    }
+    return vybrane, zakaznik
+
+
 if __name__ == "__main__":
     registruj_fonty()
     firma, polozky = nacitaj_firmu_cennik(INPUTS / "firma.json", INPUTS / "cennik.csv")
-    subor_pdf = vytvor_cestu_pdf(ZAKAZNIK["nazov"])
-    vygeneruj_pdf(firma, polozky, ZAKAZNIK, subor_pdf)
+    vybrane_polozky, zakaznik = nacitaj_vstupy_pouzivatela(polozky)
+    subor_pdf = vytvor_cestu_pdf(zakaznik["nazov"])
+    vygeneruj_pdf(firma, vybrane_polozky, zakaznik, subor_pdf)
     print(f"PDF uložené: {subor_pdf}")
