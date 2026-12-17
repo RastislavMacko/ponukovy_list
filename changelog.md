@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.2.0] - 2026-12-17 – Iterácia 4: Dávkové spracovanie JSON požiadaviek
+
+### Pridané
+- **Dávkové spracovanie z `inputs/to_be_processed/` (`spracuj_priecinok`, `nacitaj_poziadavku_json`):**
+  - Automatické spracovanie `.json` súborov po jednom podľa vzoru `inputs/vzor_poziadavka.json`; ak je priečinok prázdny, skript pokračuje interaktívnym režimom cez `input()`.
+  - Validácia vstupných dát: kontrola formátu JSON, povinných údajov (`zakaznik`, `oslovenie`, `zlava`, `polozky`), rozsahu zľavy `0–50 %`, existencie čísla položky v cenníku a kladného množstva (`mnozstvo`).
+  - Úspešne spracovaný JSON sa po uložení očíslovaného PDF do `outputs/` presunie do `inputs/generated/`; chybný súbor ostáva v `inputs/to_be_processed/`, program vypíše chybu a pokračuje ďalším súborom.
+- **Logovanie spracovania (`zapis_log`):** zápis záznamu (`OK` / `CHYBA` s detailom) o každom súbore do `outputs/spracovanie.log`.
+- **Dokumentácia (`zadanie.md`, `README.md`):** doplnená sekcia *Iterácia 4 — Dávkové spracovanie*, popis priečinkov `inputs/to_be_processed/`, `inputs/generated/` a vzor `inputs/vzor_poziadavka.json`.
+
+### Zmenené
+- **Tabuľka položiek a súhrn v PDF (`vytvor_tabulku`, `vytvor_suhrn`):** pridaná podpora množstva (`mnozstvo`) pri výpočte cien položiek a medzisúčtu.
+
+---
+
 ## [1.1.0] - 2026-12-10 – Interaktívny výber položiek a údajov zákazníka
 
 ### Zmenené

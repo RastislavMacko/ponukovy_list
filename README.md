@@ -13,10 +13,14 @@ Cieľom projektu je automatizovať tvorbu cenovej ponuky vo formáte PDF na zák
 ## Štruktúra priečinka
 * `vygeneruj_ponuku.py` – hlavný skript na generovanie PDF
 * `zadanie.md` – detailné zadanie úlohy
+* `changelog.md` – prehľad zmien a iterácií projektu
 * `inputs/firma.json` – údaje firmy, sadzba DPH, platnosť ponuky v dňoch, úvodná veta a záverečná poznámka
 * `inputs/cennik.csv` – cenník položiek (`kategoria`, `nazov`, `popis`, `jednotka`, `cena_bez_dph`)
 * `inputs/logo.png` – logo firmy zobrazené v hlavičke
-* `outputs/` – priečinok s vygenerovanými PDF súbormi
+* `inputs/vzor_poziadavka.json` – vzorový JSON súbor požiadavky pre dávkové spracovanie
+* `inputs/to_be_processed/` – priečinok so vstupnými `.json` súbormi na spracovanie
+* `inputs/generated/` – priečinok, kam sa presunú úspešne spracované `.json` súbory
+* `outputs/` – priečinok s vygenerovanými PDF súbormi a logom `spracovanie.log`
 
 ## Ako skript funguje
 Skript po spustení vykoná tieto kroky:
@@ -28,6 +32,30 @@ Skript po spustení vykoná tieto kroky:
    * **`vytvor_tabulku()`** – tabuľka položiek so zalamovaním popisov a cenami zarovnanými doprava.
    * **`vytvor_suhrn()`** – výpočet medzisúčtu, zľavy, sumy po zľave, DPH a celkovej sumy s DPH.
    * Výsledný `story` uloží do PDF pomocou `SimpleDocTemplate`.
+
+## Dávkové spracovanie (`inputs/to_be_processed/`)
+Skript pri spustení najprv skontroluje priečinok `inputs/to_be_processed/`:
+* **Ak obsahuje `.json` súbory:** spracuje ich postupne jeden po druhom:
+  1. Načíta a zvaliduje požiadavku (`nacitaj_poziadavku_json`) podľa vzoru `inputs/vzor_poziadavka.json`.
+  2. Vygeneruje očíslované PDF do `outputs/` (napr. `007_ponuka_pekaren_s_r_o.pdf`) vrátane zadaného množstva pri položkách.
+  3. Úspešne spracovaný JSON presunie do `inputs/generated/`.
+  4. Chybný súbor (neplatný JSON, chýbajúci/prázdny údaj, neexistujúca položka cenníka, neplatné množstvo alebo zľava mimo `0–50 %`) ostane v `inputs/to_be_processed/`, skript vypíše chybu a pokračuje ďalším súborom.
+  5. O každom súbore zapíše záznam (`OK` alebo `CHYBA`) do `outputs/spracovanie.log`.
+* **Ak je priečinok prázdny:** program pokračuje interaktívnym výberom položiek, zľavy a údajov zákazníka cez `input()`.
+
+Vzor požiadavky (`inputs/vzor_poziadavka.json`):
+```json
+{
+  "zakaznik": "Stavba Orava s.r.o.",
+  "oslovenie": "Vážený pán Novák",
+  "zlava": 10,
+  "polozky": [
+    {"cislo": 1, "mnozstvo": 1},
+    {"cislo": 4, "mnozstvo": 3},
+    {"cislo": 12, "mnozstvo": 5}
+  ]
+}
+```
 
 ## Požiadavky a spustenie
 * **Python** (napr. 3.13)

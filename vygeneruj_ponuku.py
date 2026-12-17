@@ -3,8 +3,9 @@
 import csv
 import json
 import re
+import shutil
 import unicodedata
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from xml.sax.saxutils import escape
 
@@ -21,7 +22,10 @@ from reportlab.platypus import Image, Paragraph, SimpleDocTemplate, Spacer, Tabl
 # Cesty k vstupom a výstupu (relatívne k umiestneniu skriptu)
 ZAKLAD = Path(__file__).resolve().parent
 INPUTS = ZAKLAD / "inputs"
+TO_BE_PROCESSED = INPUTS / "to_be_processed"
+GENERATED = INPUTS / "generated"
 OUTPUTS = ZAKLAD / "outputs"
+LOG_SUBOR = OUTPUTS / "spracovanie.log"
 
 # Farby dokumentu
 FARBA_HLAVICKY = colors.HexColor("#1F6F43")
@@ -119,18 +123,23 @@ def vytvor_tabulku(polozky: list[dict], styly: dict[str, ParagraphStyle]) -> Tab
     data = [[
         Paragraph("Položka", styly["hlavicka"]),
         Paragraph("Popis", styly["hlavicka"]),
+        Paragraph("Mn.", styly["hlavicka_vpravo"]),
         Paragraph("MJ", styly["hlavicka"]),
         Paragraph("Cena bez DPH", styly["hlavicka_vpravo"]),
     ]]
     for polozka in polozky:
+        mnozstvo = polozka.get("mnozstvo", 1)
+        mnozstvo_text = f"{mnozstvo:g}" if isinstance(mnozstvo, float) else str(mnozstvo)
+        cena_spolu = polozka["cena_bez_dph"] * mnozstvo
         data.append([
             Paragraph(f"<b>{escape(polozka['nazov'])}</b><br/><font size=7.5>{escape(polozka['kategoria'])}</font>", styly["maly"]),
             Paragraph(escape(polozka["popis"]), styly["maly"]),
+            Paragraph(mnozstvo_text, styly["vpravo"]),
             Paragraph(escape(polozka["jednotka"]), styly["maly"]),
-            Paragraph(formatuj_cenu(polozka["cena_bez_dph"]), styly["vpravo"]),
+            Paragraph(formatuj_cenu(cena_spolu), styly["vpravo"]),
         ])
 
-    tabulka = Table(data, colWidths=[40 * mm, 92 * mm, 14 * mm, 28 * mm], repeatRows=1)
+    tabulka = Table(data, colWidths=[38 * mm, 78 * mm, 14 * mm, 14 * mm, 30 * mm], repeatRows=1)
     styl = [
         ("BACKGROUND", (0, 0), (-1, 0), FARBA_HLAVICKY),
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
@@ -147,7 +156,7 @@ def vytvor_tabulku(polozky: list[dict], styly: dict[str, ParagraphStyle]) -> Tab
 
 def vytvor_suhrn(polozky: list[dict], firma: dict, zlava_percent: float, styly: dict[str, ParagraphStyle]) -> Table:
     """Vypočíta a vytvorí súhrn: medzisúčet, zľava, po zľave, DPH a celková suma."""
-    medzisucet = sum(p["cena_bez_dph"] for p in polozky)
+    medzisucet = sum(p["cena_bez_dph"] * p.get("mnozstvo", 1) for p in polozky)
     zlava = round(medzisucet * zlava_percent / 100, 2)
     po_zlave = medzisucet - zlava
     dph = round(po_zlave * firma["sadzba_dph"] / 100, 2)
@@ -276,10 +285,99 @@ def nacitaj_vstupy_pouzivatela(polozky: list[dict]) -> tuple[list[dict], dict]:
     return vybrane, zakaznik
 
 
+def zapis_log(nazov_suboru: str, stav: str, detail: str) -> None:
+    """Zapíše jeden riadok o spracovaní súboru do outputs/spracovanie.log."""
+    OUTPUTS.mkdir(parents=True, exist_ok=True)
+    cas = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with open(LOG_SUBOR, "a", encoding="utf-8") as subor:
+        subor.write(f"[{cas}] {nazov_suboru} | {stav} | {detail}\n")
+
+
+def nacitaj_poziadavku_json(cesta_json: Path, cennik: list[dict]) -> tuple[list[dict], dict]:
+    """Načíta a zvaliduje JSON požiadavku zo súboru; pri chybe vyhodí ValueError."""
+    try:
+        with open(cesta_json, encoding="utf-8") as subor:
+            data = json.load(subor)
+    except json.JSONDecodeError as chyba:
+        raise ValueError(f"Neplatný formát JSON ({chyba})") from chyba
+
+    if not isinstance(data, dict):
+        raise ValueError("Koreňový prvok JSON musí byť objekt")
+
+    for kluc in ("zakaznik", "oslovenie", "zlava", "polozky"):
+        if kluc not in data:
+            raise ValueError(f"Chýbajúci údaj: {kluc}")
+
+    nazov = data["zakaznik"]
+    oslovenie = data["oslovenie"]
+    if not isinstance(nazov, str) or not nazov.strip():
+        raise ValueError("Chýbajúci alebo prázdny údaj: zakaznik")
+    if not isinstance(oslovenie, str) or not oslovenie.strip():
+        raise ValueError("Chýbajúci alebo prázdny údaj: oslovenie")
+
+    zlava = data["zlava"]
+    if isinstance(zlava, bool) or not isinstance(zlava, (int, float)):
+        raise ValueError("Neplatná hodnota zľavy (očakáva sa číslo)")
+    if not (0 <= zlava <= 50):
+        raise ValueError(f"Zľava mimo povoleného rozsahu 0–50 %: {zlava}")
+
+    surove_polozky = data["polozky"]
+    if not isinstance(surove_polozky, list) or not surove_polozky:
+        raise ValueError("Chýbajúci alebo prázdny zoznam položiek: polozky")
+
+    vybrane = []
+    pocet_cennika = len(cennik)
+    for idx, zaznam in enumerate(surove_polozky, start=1):
+        if not isinstance(zaznam, dict):
+            raise ValueError(f"Položka #{idx} nie je objekt")
+        if "cislo" not in zaznam or "mnozstvo" not in zaznam:
+            raise ValueError(f"Položka #{idx} nemá povinné údaje 'cislo' a 'mnozstvo'")
+        cislo = zaznam["cislo"]
+        mnozstvo = zaznam["mnozstvo"]
+        if isinstance(cislo, bool) or not isinstance(cislo, int):
+            raise ValueError(f"Neplatné číslo položky v zázname #{idx}: {cislo}")
+        if not (1 <= cislo <= pocet_cennika):
+            raise ValueError(f"Neexistujúca položka č. {cislo} (platný rozsah 1–{pocet_cennika})")
+        if isinstance(mnozstvo, bool) or not isinstance(mnozstvo, (int, float)) or mnozstvo <= 0:
+            raise ValueError(f"Neplatné množstvo pre položku č. {cislo}: {mnozstvo}")
+
+        polozka = dict(cennik[cislo - 1])
+        polozka["mnozstvo"] = mnozstvo
+        vybrane.append(polozka)
+
+    zakaznik = {
+        "nazov": nazov.strip(),
+        "oslovenie": oslovenie.strip(),
+        "zlava_percent": float(zlava),
+    }
+    return vybrane, zakaznik
+
+
+def spracuj_priecinok(firma: dict, cennik: list[dict], subory: list[Path]) -> None:
+    """Spracuje JSON súbory z TO_BE_PROCESSED jeden po druhom."""
+    GENERATED.mkdir(parents=True, exist_ok=True)
+    for cesta_json in subory:
+        try:
+            vybrane_polozky, zakaznik = nacitaj_poziadavku_json(cesta_json, cennik)
+            subor_pdf = vytvor_cestu_pdf(zakaznik["nazov"])
+            vygeneruj_pdf(firma, vybrane_polozky, zakaznik, subor_pdf)
+            ciel = GENERATED / cesta_json.name
+            shutil.move(str(cesta_json), str(ciel))
+            zapis_log(cesta_json.name, "OK", f"PDF: {subor_pdf.name} -> {ciel.relative_to(ZAKLAD)}")
+            print(f"Spracované: {cesta_json.name} -> {subor_pdf}")
+        except Exception as chyba:
+            zapis_log(cesta_json.name, "CHYBA", str(chyba))
+            print(f"Chyba pri spracovaní {cesta_json.name}: {chyba}")
+
+
 if __name__ == "__main__":
     registruj_fonty()
     firma, polozky = nacitaj_firmu_cennik(INPUTS / "firma.json", INPUTS / "cennik.csv")
-    vybrane_polozky, zakaznik = nacitaj_vstupy_pouzivatela(polozky)
-    subor_pdf = vytvor_cestu_pdf(zakaznik["nazov"])
-    vygeneruj_pdf(firma, vybrane_polozky, zakaznik, subor_pdf)
-    print(f"PDF uložené: {subor_pdf}")
+    json_subory = sorted(TO_BE_PROCESSED.glob("*.json")) if TO_BE_PROCESSED.exists() else []
+    if json_subory:
+        spracuj_priecinok(firma, polozky, json_subory)
+    else:
+        vybrane_polozky, zakaznik = nacitaj_vstupy_pouzivatela(polozky)
+        subor_pdf = vytvor_cestu_pdf(zakaznik["nazov"])
+        vygeneruj_pdf(firma, vybrane_polozky, zakaznik, subor_pdf)
+        print(f"PDF uložené: {subor_pdf}")

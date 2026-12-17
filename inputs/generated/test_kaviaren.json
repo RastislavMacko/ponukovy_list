@@ -1,0 +1,10 @@
+{
+  "zakaznik": "Kaviareň Zrnko s.r.o.",
+  "oslovenie": "Vážená pani Kováčová",
+  "zlava": 15,
+  "polozky": [
+    {"cislo": 1, "mnozstvo": 1},
+    {"cislo": 7, "mnozstvo": 1},
+    {"cislo": 8, "mnozstvo": 2}
+  ]
+}

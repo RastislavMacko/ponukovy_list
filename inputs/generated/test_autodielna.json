@@ -1,0 +1,10 @@
+{
+  "zakaznik": "Autodielňa Orava",
+  "oslovenie": "Vážený pán Horváth",
+  "zlava": 5,
+  "polozky": [
+    {"cislo": 2, "mnozstvo": 1},
+    {"cislo": 4, "mnozstvo": 6},
+    {"cislo": 11, "mnozstvo": 2}
+  ]
+}

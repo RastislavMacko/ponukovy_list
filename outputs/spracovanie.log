@@ -1,0 +1,7 @@
+[2026-12-17 11:52:11] pekaren.json | OK | PDF: ponuka_pekaren_s_r_o.pdf -> inputs\generated\pekaren.json
+[2026-12-17 11:52:11] stavbaorava.json | OK | PDF: ponuka_pekare_s_r_o.pdf -> inputs\generated\stavbaorava.json
+[2026-12-17 12:03:11] test_autodielna.json | OK | PDF: 010_ponuka_autodielna_orava.pdf -> inputs\generated\test_autodielna.json
+[2026-12-17 12:03:11] test_kaviaren.json | OK | PDF: 011_ponuka_kaviaren_zrnko_s_r_o.pdf -> inputs\generated\test_kaviaren.json
+[2026-12-17 12:04:16] chyba_polozka.json | CHYBA | Neexistujúca položka č. 99 (platný rozsah 1–12)
+[2026-12-17 12:04:16] chyba_udaj.json | CHYBA | Chýbajúci údaj: zakaznik
+[2026-12-17 12:04:16] chyba_zlava.json | CHYBA | Zľava mimo povoleného rozsahu 0–50 %: 60
